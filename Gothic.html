@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gothic Lock Solver</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Arial, sans-serif; margin: 16px; background: #111; color: #eee; }
+    .card { background: #1b1b1b; border: 1px solid #333; border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+    label { display: block; margin: 10px 0 5px; color: #ccc; }
+    input, textarea, button, select { width: 100%; box-sizing: border-box; font-size: 16px; border-radius: 10px; border: 1px solid #444; padding: 10px; background: #0d0d0d; color: #eee; }
+    textarea { min-height: 130px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    button { background: #2d6cdf; border: 0; font-weight: 700; margin-top: 10px; }
+    button.secondary { background: #333; }
+    .hint { color: #aaa; font-size: 14px; line-height: 1.35; }
+    .ok { color: #8ee28e; }
+    .bad { color: #ff8b8b; }
+    pre { white-space: pre-wrap; background: #0d0d0d; border-radius: 10px; padding: 12px; border: 1px solid #333; }
+  </style>
+</head>
+<body>
+  <h2>Gothic Lock Solver</h2>
+
+  <div class="card">
+    <label>Количество частей замка</label>
+    <input id="n" type="number" min="1" max="10" value="6" />
+
+    <label>Начальные позиции</label>
+    <input id="start" value="2 6 4 1 5 3" />
+    <div class="hint">Позиции от 1 до 7. Цель всегда: все части на 4.</div>
+
+    <button onclick="buildMatrix()">Создать таблицу влияний</button>
+  </div>
+
+  <div class="card">
+    <div class="hint">
+      Вводи влияние при движении выбранной части вправо.<br>
+      1 = вправо, -1 = влево, 0 = не двигается.<br>
+      При движении влево программа сама применит обратное влияние.
+    </div>
+    <div id="matrix"></div>
+    <button onclick="solve()">Решить</button>
+    <button class="secondary" onclick="fillSelfOnly()">Заполнить: каждая часть двигает только себя</button>
+  </div>
+
+  <div class="card">
+    <h3>Результат</h3>
+    <pre id="result">Пока нет решения.</pre>
+  </div>
+
+<script>
+const MIN_POS = 1;
+const MAX_POS = 7;
+const TARGET_POS = 4;
+
+function parseNums(str) {
+  return str.trim().split(/\s+/).filter(Boolean).map(Number);
+}
+
+function buildMatrix() {
+  const n = Number(document.getElementById('n').value);
+  const box = document.getElementById('matrix');
+  box.innerHTML = '';
+  for (let i = 0; i < n; i++) {
+    const label = document.createElement('label');
+    label.textContent = `Влияние части ${i + 1}`;
+    const input = document.createElement('input');
+    input.id = `row_${i}`;
+    input.value = Array.from({length: n}, (_, j) => i === j ? 1 : 0).join(' ');
+    box.appendChild(label);
+    box.appendChild(input);
+  }
+}
+
+function fillSelfOnly() {
+  const n = Number(document.getElementById('n').value);
+  for (let i = 0; i < n; i++) {
+    const el = document.getElementById(`row_${i}`);
+    if (el) el.value = Array.from({length: n}, (_, j) => i === j ? 1 : 0).join(' ');
+  }
+}
+
+function key(state) { return state.join(','); }
+
+function isValid(state) {
+  return state.every(x => x >= MIN_POS && x <= MAX_POS);
+}
+
+function applyMove(state, influence, direction) {
+  const next = state.map((v, i) => v + influence[i] * direction);
+  return isValid(next) ? next : null;
+}
+
+function validateInput(n, start, influences) {
+  if (!Number.isInteger(n) || n < 1 || n > 10) throw new Error('Количество частей должно быть от 1 до 10.');
+  if (start.length !== n) throw new Error('Количество начальных позиций не совпадает с количеством частей.');
+  if (start.some(x => !Number.isInteger(x) || x < 1 || x > 7)) throw new Error('Начальные позиции должны быть числами от 1 до 7.');
+  if (influences.length !== n) throw new Error('Не хватает строк влияния.');
+  for (let i = 0; i < n; i++) {
+    if (influences[i].length !== n) throw new Error(`В строке влияния ${i + 1} должно быть ${n} чисел.`);
+    if (influences[i].some(x => ![-1,0,1].includes(x))) throw new Error(`В строке влияния ${i + 1} можно использовать только -1, 0, 1.`);
+    if (influences[i][i] !== 1) throw new Error(`Часть ${i + 1} должна двигать саму себя вправо, то есть число ${i + 1} в этой строке должно быть 1.`);
+  }
+}
+
+function solve() {
+  const result = document.getElementById('result');
+  try {
+    const n = Number(document.getElementById('n').value);
+    const start = parseNums(document.getElementById('start').value);
+    const influences = [];
+    for (let i = 0; i < n; i++) influences.push(parseNums(document.getElementById(`row_${i}`).value));
+    validateInput(n, start, influences);
+
+    const target = Array(n).fill(TARGET_POS);
+    const startKey = key(start);
+    const targetKey = key(target);
+
+    if (startKey === targetKey) {
+      result.textContent = 'Уже решено: все части на позиции 4.';
+      return;
+    }
+
+    const queue = [start];
+    let head = 0;
+    const prev = new Map();
+    const move = new Map();
+    prev.set(startKey, null);
+
+    while (head < queue.length) {
+      const state = queue[head++];
+      const stateKey = key(state);
+
+      for (let part = 0; part < n; part++) {
+        for (const direction of [1, -1]) {
+          const next = applyMove(state, influences[part], direction);
+          if (!next) continue;
+          const nextKey = key(next);
+          if (prev.has(nextKey)) continue;
+
+          prev.set(nextKey, stateKey);
+          move.set(nextKey, { part: part + 1, direction });
+
+          if (nextKey === targetKey) {
+            const steps = [];
+            let cur = nextKey;
+            while (prev.get(cur) !== null) {
+              const m = move.get(cur);
+              steps.push(`${steps.length + 1}. Часть ${m.part} ${m.direction === 1 ? 'вправо' : 'влево'}`);
+              cur = prev.get(cur);
+            }
+            steps.reverse();
+            result.textContent = `Решение найдено. Ходов: ${steps.length}\n\n` + steps.map((s, i) => s.replace(/^\d+\./, `${i+1}.`)).join('\n');
+            return;
+          }
+
+          queue.push(next);
+        }
+      }
+    }
+
+    result.textContent = 'Решение не найдено. Возможно, схема влияний введена с ошибкой или этот замок из текущего состояния нерешаем без поломки отмычки.';
+  } catch (e) {
+    result.textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+buildMatrix();
+</script>
+</body>
+</html>
